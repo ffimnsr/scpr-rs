@@ -1,3 +1,4 @@
+use crate::progress;
 use anyhow::{Context, Result, anyhow};
 use futures_util::StreamExt;
 use indicatif::{ProgressBar, ProgressStyle};
@@ -447,16 +448,18 @@ impl GithubClient {
             ));
         }
 
-        let pb = ProgressBar::new(total);
+        let pb = progress::add(ProgressBar::new(total));
+        pb.set_message(progress_label(url));
         pb.set_style(
             ProgressStyle::default_bar()
                 .template(
-                    "{spinner:.green} [{elapsed_precise}] \
+                    "{spinner:.green} {msg} [{elapsed_precise}] \
                      [{bar:40.cyan/blue}] {bytes}/{total_bytes} ({eta})",
                 )
                 .unwrap()
                 .progress_chars("#>-"),
         );
+        let _clear = ClearOnDrop(pb.clone());
 
         let mut data: Vec<u8> = Vec::with_capacity(total as usize);
         let mut stream = response.bytes_stream();
@@ -466,7 +469,6 @@ impl GithubClient {
             let chunk = chunk.context("Failed to read response chunk")?;
             downloaded = downloaded.saturating_add(chunk.len() as u64);
             if downloaded > MAX_DOWNLOAD_SIZE_BYTES {
-                pb.finish_and_clear();
                 return Err(anyhow!(
                     "Refusing to download asset larger than {} bytes",
                     MAX_DOWNLOAD_SIZE_BYTES
@@ -476,7 +478,6 @@ impl GithubClient {
             data.extend_from_slice(&chunk);
         }
 
-        pb.finish_with_message("Download complete");
         Ok(data)
     }
 
@@ -923,10 +924,34 @@ impl GithubClient {
     }
 }
 
+/// Clear a progress bar from the shared display when a download finishes,
+/// including on early returns.
+struct ClearOnDrop(ProgressBar);
+
+impl Drop for ClearOnDrop {
+    fn drop(&mut self) {
+        self.0.finish_and_clear();
+    }
+}
+
+fn progress_label(url: &str) -> String {
+    let label = url
+        .rsplit('/')
+        .next()
+        .filter(|segment| !segment.is_empty())
+        .unwrap_or("download");
+    if label.chars().count() > 48 {
+        let mut truncated: String = label.chars().take(47).collect();
+        truncated.push('…');
+        truncated
+    } else {
+        label.to_string()
+    }
+}
+
 fn resolve_github_token() -> Option<(&'static str, String)> {
     resolve_github_token_from(|name| std::env::var(name).ok())
 }
-
 fn resolve_github_token_from(
     mut lookup: impl FnMut(&str) -> Option<String>,
 ) -> Option<(&'static str, String)> {

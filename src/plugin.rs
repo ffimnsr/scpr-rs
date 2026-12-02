@@ -977,9 +977,9 @@ mod tests {
         assert_eq!(plugin.files.len(), 3);
         assert_eq!(
             plugin.files[0].from,
-            "ee-{version}-{target}/ee-openrouter-agent"
+            "ee-{version}-{target}/ee-agent-openrouter"
         );
-        assert_eq!(plugin.files[0].to, "{install_dir}/ee-openrouter-agent");
+        assert_eq!(plugin.files[0].to, "{install_dir}/ee-agent-openrouter");
         assert!(plugin.files[0].executable);
         assert_eq!(plugin.files[1].to, "{data_home}/ee");
         assert!(!plugin.files[1].executable);
@@ -996,10 +996,10 @@ mod tests {
         assert_eq!(files.len(), 3);
         assert_eq!(
             files[0].from,
-            "ee-0.11.10-x86_64-unknown-linux-musl/ee-openrouter-agent"
+            "ee-0.11.10-x86_64-unknown-linux-musl/ee-agent-openrouter"
         );
         assert_eq!(files[0].root, FileRoot::InstallDir);
-        assert_eq!(files[0].relative_path, PathBuf::from("ee-openrouter-agent"));
+        assert_eq!(files[0].relative_path, PathBuf::from("ee-agent-openrouter"));
         assert!(files[0].executable);
         assert_eq!(files[1].root, FileRoot::DataHome);
         assert_eq!(files[1].relative_path, PathBuf::from("ee"));

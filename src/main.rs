@@ -13,6 +13,7 @@ mod installer_archive;
 mod installer_verify;
 mod plugin;
 mod plugin_scaffold;
+mod progress;
 mod remote_index;
 mod settings;
 mod update_all;

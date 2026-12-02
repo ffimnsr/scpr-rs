@@ -572,8 +572,8 @@ verified release archive (or source checkout with `--build`), next to the main
 
 ```toml
 [[plugin.files]]
-from = "ee-{version}-{target}/ee-openrouter-agent"
-to = "{install_dir}/ee-openrouter-agent"
+from = "ee-{version}-{target}/ee-agent-openrouter"
+to = "{install_dir}/ee-agent-openrouter"
 executable = true
 
 [[plugin.files]]

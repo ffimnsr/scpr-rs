@@ -1,4 +1,4 @@
-use crate::{cli_support, github, installer, plugin, settings};
+use crate::{cli_support, github, installer, plugin, progress, settings};
 use anyhow::Result;
 use futures_util::stream::{self, StreamExt};
 
@@ -101,15 +101,15 @@ pub(crate) async fn run(
             completed += 1;
             match result {
                 Ok(name) => {
-                    println!(
+                    progress::println(format_args!(
                         "Progress: {completed}/{package_count} complete ({name}: updated)"
-                    );
+                    ));
                     succeeded.push(name);
                 }
                 Err((name, err)) => {
-                    eprintln!(
+                    progress::eprintln(format_args!(
                         "Progress: {completed}/{package_count} complete ({name}: failed)"
-                    );
+                    ));
                     update_failures.push((name, format!("{err:#}")));
                 }
             }

@@ -250,7 +250,10 @@ pub(crate) fn commit_install(
                 match staged_file.kind {
                     StagedKind::Binary => {}
                     StagedKind::ManPage { filename } => {
-                        println!("Installed man page → {}", staged_file.dest.display());
+                        crate::cli_println!(
+                            "Installed man page → {}",
+                            staged_file.dest.display()
+                        );
                         man_page_filenames.push(filename);
                     }
                     StagedKind::File {

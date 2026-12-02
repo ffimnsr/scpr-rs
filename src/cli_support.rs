@@ -1547,8 +1547,8 @@ asset_pattern = "ee-{version}-{target}.tar.gz"
 binary = "ee-{version}-{target}/ee"
 
 [[plugin.files]]
-from = "ee-{version}-{target}/ee-openrouter-agent"
-to = "{install_dir}/ee-openrouter-agent"
+from = "ee-{version}-{target}/ee-agent-openrouter"
+to = "{install_dir}/ee-agent-openrouter"
 executable = true
 "#,
         )

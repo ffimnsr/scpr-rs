@@ -5,10 +5,6 @@ use_cargo: true
 tasks:
   install:
     commands:
-      - cargo install --path .
-    description: Install the crate.
-  install-local:
-    commands:
       - cargo install --path . --root "$HOME/.local" --force
     description: Install the binary into ~/.local/bin.
   lint:

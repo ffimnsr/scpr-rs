@@ -428,7 +428,7 @@ impl Installer {
         let os = std::env::consts::OS;
         let arch = std::env::consts::ARCH;
 
-        println!(
+        crate::cli_println!(
             "Installing {} for {os}/{arch}{}…",
             plugin.name,
             if options.build { " from source" } else { "" }
@@ -445,7 +445,7 @@ impl Installer {
         } = if options.build {
             let build_ref =
                 resolve_build_ref(plugin, client, owner, repo, options.tag).await?;
-            println!("Using source ref: {}", build_ref.source_ref);
+            crate::cli_println!("Using source ref: {}", build_ref.source_ref);
 
             if !options.force
                 && self.same_version_already_installed(
@@ -453,9 +453,10 @@ impl Installer {
                     &build_ref.version_label,
                 )?
             {
-                println!(
+                crate::cli_println!(
                     "Skipping '{}': version '{}' is already installed. Use --force to reinstall.",
-                    plugin.name, build_ref.version_label
+                    plugin.name,
+                    build_ref.version_label
                 );
                 return Ok(());
             }
@@ -489,14 +490,15 @@ impl Installer {
                 None => client.get_latest_release_fresh(owner, repo).await?,
             };
             let tag = release.tag_name;
-            println!("Using release: {tag}");
+            crate::cli_println!("Using release: {tag}");
 
             if !options.force
                 && self.same_version_already_installed(&plugin.name, &tag)?
             {
-                println!(
+                crate::cli_println!(
                     "Skipping '{}': version '{}' is already installed. Use --force to reinstall.",
-                    plugin.name, tag
+                    plugin.name,
+                    tag
                 );
                 return Ok(());
             }
@@ -553,7 +555,7 @@ impl Installer {
                     )
                 })?;
 
-            println!("Downloading {}…", asset.name);
+            crate::cli_println!("Downloading {}…", asset.name);
             let data = client
                 .download_asset(&asset.browser_download_url, asset.size)
                 .await?;
@@ -593,13 +595,13 @@ impl Installer {
             installer_verify::sha256_hex(&payload.binary_contents);
 
         if options.dry_run {
-            println!(
+            crate::cli_println!(
                 "[dry-run] Would install '{}' → {}",
                 payload.binary_filename,
                 self.local_bin.join(&payload.binary_filename).display()
             );
             for mapping in &files {
-                println!(
+                crate::cli_println!(
                     "[dry-run] Would install additional files from '{}' → {}",
                     mapping.from,
                     self.root_path(mapping.root)
@@ -608,7 +610,7 @@ impl Installer {
                 );
             }
             if checksum_sha256.is_none() {
-                println!(
+                crate::cli_println!(
                     "[dry-run] Warning: '{}' would be installed without SHA-256 verification",
                     plugin.name
                 );
@@ -620,9 +622,10 @@ impl Installer {
         if !options.force
             && self.same_version_already_installed(&plugin.name, &version)?
         {
-            println!(
+            crate::cli_println!(
                 "Skipping '{}': version '{}' is already installed. Use --force to reinstall.",
-                plugin.name, version
+                plugin.name,
+                version
             );
             return Ok(());
         }
@@ -642,7 +645,9 @@ impl Installer {
             let removed = self
                 .remove_stale_installed_files(&previous.files, &installed_paths.files);
             if removed > 0 {
-                println!("Removed {removed} file(s) from the previous version.");
+                crate::cli_println!(
+                    "Removed {removed} file(s) from the previous version."
+                );
             }
         }
         let pinned = previous.as_ref().map(|p| p.pinned).unwrap_or(false);
@@ -696,7 +701,7 @@ impl Installer {
         state.history.push(action);
         self.save_state(&state)?;
 
-        println!(
+        crate::cli_println!(
             "✓ Installed '{}' → {}",
             installed_paths.binary_filename,
             self.local_bin
@@ -733,23 +738,25 @@ impl Installer {
 
         let binary_dest = self.local_bin.join(&package.binary);
         if dry_run {
-            println!("[dry-run] Would remove {}", binary_dest.display());
+            crate::cli_println!("[dry-run] Would remove {}", binary_dest.display());
             for filename in &package.man_pages {
-                println!(
+                crate::cli_println!(
                     "[dry-run] Would remove {}",
                     self.local_man.join(filename).display()
                 );
             }
             for file in &package.files {
                 match self.installed_file_path(file) {
-                    Some(path) => println!("[dry-run] Would remove {}", path.display()),
+                    Some(path) => {
+                        crate::cli_println!("[dry-run] Would remove {}", path.display())
+                    }
                     None => warn!(
                         "Skipping tracked file '{}' with unknown destination root '{}'",
                         file.path, file.root
                     ),
                 }
             }
-            println!("[dry-run] Would uninstall '{}'", plugin.name);
+            crate::cli_println!("[dry-run] Would uninstall '{}'", plugin.name);
             self.run_managed_completion_uninstall(plugin, true)?;
             self.run_post_uninstall_hooks(plugin, &package.binary, true)?;
             self.run_cleanup_hooks(plugin, &package.binary, true)?;
@@ -759,7 +766,7 @@ impl Installer {
         if binary_dest.exists() {
             fs::remove_file(&binary_dest)
                 .with_context(|| format!("Failed to remove {}", binary_dest.display()))?;
-            println!("Removed {}", binary_dest.display());
+            crate::cli_println!("Removed {}", binary_dest.display());
         }
 
         for filename in &package.man_pages {
@@ -768,7 +775,7 @@ impl Installer {
                 if let Err(err) = fs::remove_file(&man_dest) {
                     warn!("Failed to remove man page {}: {err}", man_dest.display());
                 } else {
-                    println!("Removed {}", man_dest.display());
+                    crate::cli_println!("Removed {}", man_dest.display());
                 }
             }
         }
@@ -795,7 +802,7 @@ impl Installer {
             }
         }
         if removed_files > 0 {
-            println!("Removed {removed_files} additional file(s)");
+            crate::cli_println!("Removed {removed_files} additional file(s)");
         }
 
         let mut state = self.load_state()?;
@@ -814,7 +821,7 @@ impl Installer {
         });
         self.save_state(&state)?;
 
-        println!("✓ Uninstalled '{}'", plugin.name);
+        crate::cli_println!("✓ Uninstalled '{}'", plugin.name);
         self.run_managed_completion_uninstall(plugin, false)?;
         self.run_post_uninstall_hooks(plugin, &package.binary, false)?;
         self.run_cleanup_hooks(plugin, &package.binary, false)?;
@@ -827,9 +834,11 @@ impl Installer {
         client: &GithubClient,
         request: BuildRequest<'_>,
     ) -> Result<(InstallPayload, Option<String>, Vec<ResolvedPluginFile>)> {
-        println!(
+        crate::cli_println!(
             "Downloading source archive for {}/{}@{}…",
-            request.owner, request.repo, request.source_ref
+            request.owner,
+            request.repo,
+            request.source_ref
         );
         let archive = client
             .download_asset(
@@ -1041,7 +1050,7 @@ impl Installer {
                 execution.binary_path,
             )?;
             if execution.dry_run {
-                println!("[dry-run] Would run {hook_kind} step: {command}");
+                crate::cli_println!("[dry-run] Would run {hook_kind} step: {command}");
                 continue;
             }
             let status = Command::new("sh")
@@ -1291,12 +1300,12 @@ impl Installer {
                 Vec::new()
             };
             if names.is_empty() {
-                println!(
+                crate::cli_println!(
                     "  Installed {count} file(s) → {}",
                     self.root_path(root).display()
                 );
             } else {
-                println!(
+                crate::cli_println!(
                     "  Installed {count} file(s) → {} ({})",
                     self.root_path(root).display(),
                     names.join(", ")
@@ -1349,13 +1358,13 @@ impl Installer {
         );
 
         if dry_run {
-            println!(
+            crate::cli_println!(
                 "[dry-run] Would generate {} completion for '{}' with: {}",
                 shell.as_str(),
                 plugin.name,
                 command
             );
-            println!(
+            crate::cli_println!(
                 "[dry-run] Would write managed completion file {}",
                 managed_file.display()
             );
@@ -1371,7 +1380,7 @@ impl Installer {
                     Err(_) => true,
                 };
                 if should_append {
-                    println!(
+                    crate::cli_println!(
                         "[dry-run] Would ensure {} sources managed completion file",
                         profile_path.display()
                     );
@@ -1439,7 +1448,7 @@ impl Installer {
         ] {
             let managed_file = shell.managed_file_path(&home, &plugin.name);
             if dry_run {
-                println!(
+                crate::cli_println!(
                     "[dry-run] Would remove managed completion file {}",
                     managed_file.display()
                 );
@@ -1456,7 +1465,7 @@ impl Installer {
                 (shell.profile_path(&home), shell.source_line(&plugin.name))
             {
                 if dry_run {
-                    println!(
+                    crate::cli_println!(
                         "[dry-run] Would remove managed completion source line from {}",
                         profile_path.display()
                     );
@@ -1480,7 +1489,7 @@ impl Installer {
         };
 
         if dry_run {
-            println!(
+            crate::cli_println!(
                 "[dry-run] Would prompt to remove user-generated data for '{}'",
                 plugin.name
             );
@@ -1494,7 +1503,7 @@ impl Installer {
         }
 
         if !self.confirm_cleanup(plugin)? {
-            println!("Skipped cleanup hooks for '{}'.", plugin.name);
+            crate::cli_println!("Skipped cleanup hooks for '{}'.", plugin.name);
             return Ok(());
         }
 
@@ -1516,7 +1525,7 @@ impl Installer {
             let command =
                 self.expand_command_template(hook, plugin, binary_filename, None);
             if dry_run {
-                println!("[dry-run] Would run {hook_kind} hook: {command}");
+                crate::cli_println!("[dry-run] Would run {hook_kind} hook: {command}");
                 continue;
             }
             let status = Command::new("sh")
@@ -1605,7 +1614,7 @@ impl Installer {
 
     fn confirm_cleanup(&self, plugin: &Plugin) -> Result<bool> {
         if !io::stdin().is_terminal() {
-            println!(
+            crate::cli_println!(
                 "Skipping cleanup hooks for '{}': confirmation requires an interactive terminal.",
                 plugin.name
             );
@@ -1686,9 +1695,9 @@ impl Installer {
         });
         self.save_state(&state)?;
         if pinned {
-            println!("Pinned '{name}' — it will be skipped by `update --all`");
+            crate::cli_println!("Pinned '{name}' — it will be skipped by `update --all`");
         } else {
-            println!("Unpinned '{name}'");
+            crate::cli_println!("Unpinned '{name}'");
         }
         Ok(())
     }
