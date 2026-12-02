@@ -427,9 +427,13 @@ impl Installer {
 
         let os = std::env::consts::OS;
         let arch = std::env::consts::ARCH;
+        let platform = match options.target_override {
+            Some(target) => format!("target {target}"),
+            None => format!("{os}/{arch}"),
+        };
 
         crate::cli_println!(
-            "Installing {} for {os}/{arch}{}…",
+            "Installing {} for {platform}{}…",
             plugin.name,
             if options.build { " from source" } else { "" }
         );
@@ -545,14 +549,10 @@ impl Installer {
                         .map(|candidate| candidate.name.as_str())
                         .collect::<Vec<_>>()
                         .join(", ");
-                    anyhow!(
-                        "Asset pattern '{}' resolved to '{}' but no matching asset was found in release {tag} of {owner}/{repo}.\n\
-                         Binary path template: '{}'\n\
-                         Available assets: {available}",
-                        plugin.asset_pattern,
-                        asset_name,
-                        plugin.binary,
-                    )
+                    debug!(
+                        "Available assets in release {tag} of {owner}/{repo}: {available}"
+                    );
+                    missing_asset_error(&plugin.name, &target, &tag, &asset_name)
                 })?;
 
             crate::cli_println!("Downloading {}…", asset.name);
@@ -1989,6 +1989,23 @@ fn remove_line_from_file(path: &Path, line: &str) -> Result<()> {
 
     fs::write(path, updated)
         .with_context(|| format!("Failed to update {}", path.display()))
+}
+
+fn missing_asset_error(
+    plugin_name: &str,
+    target: &str,
+    tag: &str,
+    asset_name: &str,
+) -> anyhow::Error {
+    anyhow!(
+        "No matching asset for plugin '{}' (target {}) in release {}.\n\
+         Expected asset: {}\n\
+         The upstream release may not publish a build for this target.",
+        plugin_name,
+        target,
+        tag,
+        asset_name
+    )
 }
 
 fn resolve_release_target(

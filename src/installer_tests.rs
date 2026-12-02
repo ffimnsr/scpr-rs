@@ -1088,3 +1088,19 @@ fn test_synthesize_release_assets_builds_github_download_urls() {
     );
     assert!(assets.iter().all(|asset| asset.digest.is_none()));
 }
+
+#[test]
+fn test_missing_asset_error_is_concise() {
+    let message = super::missing_asset_error(
+        "ee",
+        "aarch64-apple-darwin",
+        "v0.11.19",
+        "ee-0.11.19-aarch64-apple-darwin.tar.gz",
+    )
+    .to_string();
+
+    assert!(message.starts_with("No matching asset for plugin 'ee'"));
+    assert!(message.contains("Expected asset: ee-0.11.19-aarch64-apple-darwin.tar.gz"));
+    assert!(!message.contains("Available assets"));
+    assert!(!message.contains("Binary path template"));
+}

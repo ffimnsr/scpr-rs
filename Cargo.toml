@@ -6,7 +6,6 @@ edition = "2024"
 readme = "README.md"
 description = "Manage your local binaries with ease."
 categories = ["command-line-utilities", "development-tools"]
-homepage = "https://github.com/ffimnsr/scpr-rs"
 repository = "https://github.com/ffimnsr/scpr-rs"
 license = "MIT OR Apache-2.0"
 keywords = ["cli", "binary", "installer", "github", "pluggable"]
