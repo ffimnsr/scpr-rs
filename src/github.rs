@@ -2,6 +2,7 @@ use crate::progress;
 use anyhow::{Context, Result, anyhow};
 use futures_util::StreamExt;
 use indicatif::{ProgressBar, ProgressStyle};
+use reqwest::StatusCode;
 use reqwest::header::{AUTHORIZATION, ETAG, HeaderMap, HeaderValue, IF_NONE_MATCH};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -19,6 +20,7 @@ use tracing::{debug, info, warn};
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_RETRIES: usize = 3;
+const MAX_RETRY_AFTER: Duration = Duration::from_secs(60);
 const MAX_DOWNLOAD_SIZE_BYTES: u64 = 500 * 1024 * 1024;
 const TOKEN_EXPIRY_WARNING_DAYS: i64 = 14;
 const MAX_CONCURRENT_GITHUB_REQUESTS: usize = 4;
@@ -154,7 +156,11 @@ impl GithubClient {
         }
         let client = reqwest::Client::builder()
             .user_agent(format!("scpr/{version}"))
-            .timeout(REQUEST_TIMEOUT)
+            // A total timeout would abort large asset downloads after 30 seconds
+            // even while data is still streaming. Use connect/read timeouts here
+            // and set an explicit total timeout on API requests instead.
+            .connect_timeout(REQUEST_TIMEOUT)
+            .read_timeout(REQUEST_TIMEOUT)
             .default_headers(default_headers)
             .build()
             .context("Failed to build HTTP client")?;
@@ -340,7 +346,7 @@ impl GithubClient {
                 }
                 Err(err)
                     if index + 1 < candidates.len()
-                        && is_http_status_error(&err, reqwest::StatusCode::NOT_FOUND) =>
+                        && is_http_status_error(&err, StatusCode::NOT_FOUND) =>
                 {
                     debug!(
                         "Release tag '{candidate}' was not found for {owner}/{repo}; trying alternate tag form"
@@ -406,12 +412,18 @@ impl GithubClient {
                 }
                 Ok(response) => {
                     let status = response.status();
+                    let retry_after = retry_after_delay(response.headers());
                     self.update_rate_limit_state(response.headers()).await;
                     let error = build_http_error(response, url, "asset download request");
                     if should_retry_status(status) && attempt < MAX_RETRIES {
                         warn!(
                             "asset download request failed with {status} on attempt {attempt}/{MAX_RETRIES}; retrying"
                         );
+                        drop(permit);
+                        tokio::time::sleep(
+                            retry_after.unwrap_or_else(|| retry_delay(attempt)),
+                        )
+                        .await;
                     } else {
                         return Err(error);
                     }
@@ -423,6 +435,8 @@ impl GithubClient {
                         warn!(
                             "asset download request failed on attempt {attempt}/{MAX_RETRIES}: {err}; retrying"
                         );
+                        drop(permit);
+                        tokio::time::sleep(retry_delay(attempt)).await;
                     } else {
                         return Err(err).with_context(|| {
                             format!("asset download request failed for {url}")
@@ -430,7 +444,6 @@ impl GithubClient {
                     }
                 }
             }
-            tokio::time::sleep(retry_delay(attempt)).await;
         }
 
         let (response, _permit) = success_response.unwrap_or_else(|| {
@@ -466,7 +479,14 @@ impl GithubClient {
         let mut downloaded = 0_u64;
 
         while let Some(chunk) = stream.next().await {
-            let chunk = chunk.context("Failed to read response chunk")?;
+            let chunk = match chunk {
+                Ok(chunk) => chunk,
+                Err(err) => {
+                    return Err(err).with_context(|| {
+                        format!("Failed to read response chunk while downloading {url}")
+                    });
+                }
+            };
             downloaded = downloaded.saturating_add(chunk.len() as u64);
             if downloaded > MAX_DOWNLOAD_SIZE_BYTES {
                 return Err(anyhow!(
@@ -512,14 +532,12 @@ impl GithubClient {
                 .acquire()
                 .await
                 .context("GitHub request semaphore closed")?;
-            let mut request = self.client.get(url);
+            let mut request = self.client.get(url).timeout(REQUEST_TIMEOUT);
             if let Some(etag) = etag {
                 request = request.header(IF_NONE_MATCH, etag);
             }
             match request.send().await {
-                Ok(response)
-                    if response.status() == reqwest::StatusCode::NOT_MODIFIED =>
-                {
+                Ok(response) if response.status() == StatusCode::NOT_MODIFIED => {
                     self.update_rate_limit_state(response.headers()).await;
                     self.warn_on_token_expiry(response.headers());
                     debug!("Revalidated cached GitHub response (304) for {url}");
@@ -534,6 +552,7 @@ impl GithubClient {
                     let status = response.status();
                     let should_retry =
                         should_retry_status(status) && attempt < MAX_RETRIES;
+                    let retry_after = retry_after_delay(response.headers());
                     self.update_rate_limit_state(response.headers()).await;
                     self.warn_on_invalid_token(status);
                     let error = build_http_error(response, url, context);
@@ -541,7 +560,11 @@ impl GithubClient {
                         warn!(
                             "{context} failed with {status} on attempt {attempt}/{MAX_RETRIES}; retrying"
                         );
-                        tokio::time::sleep(retry_delay(attempt)).await;
+                        drop(_permit);
+                        tokio::time::sleep(
+                            retry_after.unwrap_or_else(|| retry_delay(attempt)),
+                        )
+                        .await;
                         last_error = Some(error);
                         continue;
                     }
@@ -554,6 +577,7 @@ impl GithubClient {
                         warn!(
                             "{context} failed on attempt {attempt}/{MAX_RETRIES}: {err}; retrying"
                         );
+                        drop(_permit);
                         tokio::time::sleep(retry_delay(attempt)).await;
                         last_error = Some(anyhow!("{context} failed for {url}: {err}"));
                         continue;
@@ -869,8 +893,8 @@ impl GithubClient {
         }
     }
 
-    fn warn_on_invalid_token(&self, status: reqwest::StatusCode) {
-        if !self.token_present || status != reqwest::StatusCode::UNAUTHORIZED {
+    fn warn_on_invalid_token(&self, status: StatusCode) {
+        if !self.token_present || status != StatusCode::UNAUTHORIZED {
             return;
         }
 
@@ -1038,7 +1062,7 @@ fn release_tag_lookup_candidates(tag: &str) -> Vec<String> {
     }
 }
 
-fn is_http_status_error(error: &anyhow::Error, status: reqwest::StatusCode) -> bool {
+fn is_http_status_error(error: &anyhow::Error, status: StatusCode) -> bool {
     error
         .downcast_ref::<HttpStatusError>()
         .map(|inner| inner.status == status)
@@ -1076,12 +1100,22 @@ impl std::fmt::Display for HttpStatusError {
 
 impl StdError for HttpStatusError {}
 
-fn should_retry_status(status: reqwest::StatusCode) -> bool {
+fn should_retry_status(status: StatusCode) -> bool {
     status.is_server_error()
-        || status == reqwest::StatusCode::TOO_MANY_REQUESTS
-        || status == reqwest::StatusCode::BAD_GATEWAY
-        || status == reqwest::StatusCode::SERVICE_UNAVAILABLE
-        || status == reqwest::StatusCode::GATEWAY_TIMEOUT
+        || status == StatusCode::REQUEST_TIMEOUT
+        || status == StatusCode::TOO_MANY_REQUESTS
+}
+
+fn retry_after_delay(headers: &HeaderMap) -> Option<Duration> {
+    let raw = headers.get("retry-after")?.to_str().ok()?.trim();
+    let delay = if let Ok(seconds) = raw.parse::<u64>() {
+        Duration::from_secs(seconds)
+    } else {
+        let retry_at = chrono::DateTime::parse_from_rfc2822(raw).ok()?;
+        let remaining = retry_at.with_timezone(&chrono::Utc) - chrono::Utc::now();
+        remaining.to_std().ok()?
+    };
+    Some(delay.min(MAX_RETRY_AFTER))
 }
 
 fn retry_delay(attempt: usize) -> Duration {
@@ -1098,7 +1132,7 @@ fn build_http_error(
 
     if matches!(
         status,
-        reqwest::StatusCode::FORBIDDEN | reqwest::StatusCode::TOO_MANY_REQUESTS
+        StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS
     ) && headers
         .get("x-ratelimit-remaining")
         .and_then(|value| value.to_str().ok())
@@ -1129,11 +1163,60 @@ fn build_http_error(
 #[cfg(test)]
 mod tests {
     use super::{
-        CachedResponse, GithubClient, format_reset_epoch, is_rate_limit_error,
-        parse_release_tag_from_url, rate_limit_error, release_tag_lookup_candidates,
-        resolve_github_token_from, unix_timestamp_now,
+        CachedResponse, GithubClient, MAX_RETRY_AFTER, format_reset_epoch,
+        is_rate_limit_error, parse_release_tag_from_url, rate_limit_error,
+        release_tag_lookup_candidates, resolve_github_token_from, retry_after_delay,
+        should_retry_status, unix_timestamp_now,
     };
+    use reqwest::StatusCode;
+    use reqwest::header::{HeaderMap, HeaderValue};
     use std::time::Duration;
+
+    fn headers_with_retry_after(value: &str) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        headers.insert("retry-after", HeaderValue::from_str(value).unwrap());
+        headers
+    }
+
+    #[test]
+    fn retry_after_delay_uses_delta_seconds() {
+        assert_eq!(
+            retry_after_delay(&headers_with_retry_after("5")),
+            Some(Duration::from_secs(5))
+        );
+    }
+
+    #[test]
+    fn retry_after_delay_caps_excessive_delays() {
+        assert_eq!(
+            retry_after_delay(&headers_with_retry_after("3600")),
+            Some(MAX_RETRY_AFTER)
+        );
+    }
+
+    #[test]
+    fn retry_after_delay_parses_http_dates() {
+        assert_eq!(
+            retry_after_delay(&headers_with_retry_after("Fri, 31 Dec 9999 23:59:59 GMT")),
+            Some(MAX_RETRY_AFTER)
+        );
+    }
+
+    #[test]
+    fn retry_after_delay_ignores_invalid_values() {
+        assert_eq!(retry_after_delay(&headers_with_retry_after("soon")), None);
+        assert_eq!(retry_after_delay(&HeaderMap::new()), None);
+    }
+
+    #[test]
+    fn should_retry_status_retries_transient_failures() {
+        assert!(should_retry_status(StatusCode::REQUEST_TIMEOUT));
+        assert!(should_retry_status(StatusCode::TOO_MANY_REQUESTS));
+        assert!(should_retry_status(StatusCode::BAD_GATEWAY));
+        assert!(should_retry_status(StatusCode::SERVICE_UNAVAILABLE));
+        assert!(!should_retry_status(StatusCode::NOT_FOUND));
+        assert!(!should_retry_status(StatusCode::UNAUTHORIZED));
+    }
 
     #[test]
     fn release_tag_lookup_candidates_try_exact_tag_before_v_prefix() {

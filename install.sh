@@ -30,7 +30,8 @@ main() {
     echo "Temporary directory: ${_tmp_dir}"
 
     local _package
-    _package="$(ensure download_scpr "${_arch}")"
+    ensure download_scpr "${_arch}"
+    _package="${PACKAGE_PATH}"
     assert_nz "${_package}" "package"
     echo "Downloaded package: ${_package}"
 
@@ -90,6 +91,8 @@ parse_args() {
     DOC_DIR="${DOC_DIR_DEFAULT}"
     LIC_DIR="${LIC_DIR_DEFAULT}"
     SUDO="${SUDO_DEFAULT}"
+    PACKAGE_PATH=""
+    CHECKSUM_URL=""
 
     while [ "$#" -gt 0 ]; do
         case "$1" in
@@ -169,14 +172,16 @@ download_scpr() {
     esac
 
     CHECKSUM_URL="$(echo "${_releases}" | grep '"browser_download_url"' | cut -d '"' -f 4 | grep -- "$(basename "${_package_url}")\.sha256$" || true)"
-    echo "${_package}"
+    [ -n "${CHECKSUM_URL}" ] || err "checksum asset not found for ${_package}"
+    PACKAGE_PATH="${_package}"
 }
 
 maybe_verify_checksum() {
     local _package _checksum_file _expected _actual
     _package="$1"
 
-    [ -n "${CHECKSUM_URL-}" ] || return 0
+    [ -n "${CHECKSUM_URL-}" ] ||
+        err "no checksum URL available for ${_package}; refusing to install unverified download"
 
     _checksum_file="$(basename "${CHECKSUM_URL}")"
     if check_cmd curl; then
@@ -188,7 +193,8 @@ maybe_verify_checksum() {
     fi
 
     _expected="$(parse_checksum_file "${_checksum_file}" "$(basename "${_package}")")"
-    [ -n "${_expected}" ] || return 0
+    [ -n "${_expected}" ] ||
+        err "checksum file ${_checksum_file} does not contain an entry for $(basename "${_package}")"
 
     _actual="$(compute_sha256 "${_package}")"
     [ -n "${_actual}" ] || err "failed to compute SHA-256 for ${_package}"

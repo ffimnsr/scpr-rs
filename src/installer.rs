@@ -555,12 +555,14 @@ impl Installer {
                     missing_asset_error(&plugin.name, &target, &tag, &asset_name)
                 })?;
 
+            // Resolve the expected checksum before downloading the asset so
+            // missing or invalid checksum metadata fails fast.
+            let checksum_sha256 = self
+                .resolve_expected_sha256(plugin, client, &assets, asset, &tag, &target)
+                .await?;
             crate::cli_println!("Downloading {}…", asset.name);
             let data = client
                 .download_asset(&asset.browser_download_url, asset.size)
-                .await?;
-            let checksum_sha256 = self
-                .resolve_expected_sha256(plugin, client, &assets, asset, &tag, &target)
                 .await?;
             installer_verify::verify_signature_if_configured(
                 plugin, client, &assets, asset, &data, &tag, &target,
